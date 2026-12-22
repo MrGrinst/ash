@@ -590,6 +590,20 @@ defmodule Ash.Test.QueryTest do
                Ash.Filter.list_refs(filter)
     end
 
+    test "inline aggregates that differ past what is shown of them have names of their own" do
+      ids = Enum.to_list(1..200)
+
+      %{filter: filter} =
+        Ash.Query.filter(
+          User,
+          count(best_friend, query: [filter: expr(name in ^ids)]) >
+            count(best_friend, query: [filter: expr(name in ^(ids ++ [201]))])
+        )
+
+      assert [one, other] = Ash.Filter.used_aggregates(filter)
+      assert one.name != other.name
+    end
+
     test "a filter that refers to a parent is hydrated once the parent is known" do
       query =
         User

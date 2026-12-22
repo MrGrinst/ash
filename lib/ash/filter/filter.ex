@@ -4613,7 +4613,10 @@ defmodule Ash.Filter do
           ""
 
         opts ->
-          inspect(opts)
+          # Not `inspect/1`, which leaves out what is past its limit, and is slow.
+          :md5
+          |> :crypto.hash(:erlang.term_to_binary(opts, [:deterministic]))
+          |> Base.encode16(case: :lower)
       end
 
     "#{kind}(#{Enum.join(opts[:path] || [], ".")}#{opts_string})"

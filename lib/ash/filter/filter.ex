@@ -130,6 +130,8 @@ defmodule Ash.Filter do
 
   @builtins @functions ++ @operators
 
+  @operator_names Enum.map(@operators, & &1.operator()) ++ [:and, :or, :not]
+
   @operators_with_aliases @operators |> Enum.reject(&(&1.name() == &1.operator()))
 
   @operator_aliases [
@@ -5964,12 +5966,7 @@ defmodule Ash.Filter do
   end
 
   defp exists_invalid_path?(path) when is_list(path) do
-    operators =
-      Ash.Query.Operator.operator_symbols()
-      |> Kernel.++([:and, :or, :not])
-      |> MapSet.new()
-
-    Enum.any?(path, &MapSet.member?(operators, &1))
+    Enum.any?(path, &(&1 in @operator_names))
   end
 
   defp exists_invalid_syntax_error(%Ash.Query.Exists{} = exists, resource) do

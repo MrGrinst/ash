@@ -97,27 +97,23 @@ defmodule Ash.Query.Operator do
   end
 
   # Only a type that defines `evaluate_operator/1` can change the result.
-  defp find_evaluating_overload(%mod{} = op) do
-    if Enum.any?(overload_type_mods(mod.operator()), &may_evaluate?/1) do
+  defp find_evaluating_overload(op), do: find_overload_defining(op, :evaluate_operator)
+
+  # An overload can only matter to what calls `callback` on its type if one of the
+  # operator's overloads is for a type that defines it.
+  defp find_overload_defining(%mod{} = op, callback) do
+    if Enum.any?(overload_type_mods(mod.operator()), &may_define?(&1, callback)) do
       find_overload(op)
     end
   end
 
-  defp may_evaluate?(type_mod) when is_atom(type_mod),
-    do: not Code.loaded?(type_mod) or function_exported?(type_mod, :evaluate_operator, 1)
+  defp may_define?(type_mod, callback) when is_atom(type_mod),
+    do: not Code.loaded?(type_mod) or function_exported?(type_mod, callback, 1)
 
-  defp may_evaluate?(_type_mods), do: true
+  defp may_define?(_type_mods, _callback), do: true
 
-  # Keyed by the known types and their md5, so a recompiled one is picked up.
   defp overload_type_mods(operator) do
-    key =
-      {__MODULE__, operator,
-       :ash
-       |> Application.get_env(:known_types, [])
-       |> List.wrap()
-       |> Enum.map(&{&1, &1.module_info(:md5)})}
-
-    with nil <- :persistent_term.get(key, nil) do
+    memoize_for_known_types({:overload_type_mods, operator}, fn ->
       operator
       |> operator_overloads()
       |> Enum.map(fn
@@ -125,8 +121,24 @@ defmodule Ash.Query.Operator do
         {_overload_types, type_mod} -> type_mod
       end)
       |> Enum.uniq()
-      |> tap(&:persistent_term.put(key, &1))
+    end)
+  end
+
+  @doc false
+  # Keeps what `fun` works out from the known types under `name`, since every expression asks
+  # for it. Keyed by the known types and their md5, so a recompiled one is picked up.
+  def memoize_for_known_types(name, fun) do
+    key = {__MODULE__, name, Enum.map(known_types(), &{&1, &1.module_info(:md5)})}
+
+    with nil <- :persistent_term.get(key, nil) do
+      tap(fun.(), &:persistent_term.put(key, &1))
     end
+  end
+
+  defp known_types do
+    :ash
+    |> Application.get_env(:known_types, [])
+    |> List.wrap()
   end
 
   @doc "Create a new operator. Pass the module and the left and right values"
@@ -228,11 +240,13 @@ defmodule Ash.Query.Operator do
 
   @doc "Get type overloads for the given operator"
   def operator_overloads(operator) do
-    operator
-    |> operator_overloads_by_type()
-    |> Enum.reduce(%{}, fn {_type, overloads}, acc ->
-      Map.merge(acc, overloads, fn _, left, right ->
-        List.wrap(left) ++ List.wrap(right)
+    memoize_for_known_types({:overloads, operator}, fn ->
+      operator
+      |> operator_overloads_by_type()
+      |> Enum.reduce(%{}, fn {_type, overloads}, acc ->
+        Map.merge(acc, overloads, fn _, left, right ->
+          List.wrap(left) ++ List.wrap(right)
+        end)
       end)
     end)
   end
@@ -240,9 +254,7 @@ defmodule Ash.Query.Operator do
   @doc false
   # The overloads for the given operator, alongside the known type that declares them.
   def operator_overloads_by_type(operator) do
-    :ash
-    |> Application.get_env(:known_types, [])
-    |> List.wrap()
+    known_types()
     |> Enum.uniq()
     |> Enum.flat_map(fn type ->
       Code.ensure_compiled!(type)
@@ -266,7 +278,7 @@ defmodule Ash.Query.Operator do
   operator struct. Returns `{:ok, custom_expression_module}` or `:unknown`.
   """
   def operator_expression(op) do
-    case find_overload(op) do
+    case find_overload_defining(op, :operator_expression) do
       {type_mod, _overload_types} ->
         if function_exported?(type_mod, :operator_expression, 1) do
           case type_mod.operator_expression(op) do

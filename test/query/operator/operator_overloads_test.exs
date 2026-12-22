@@ -195,6 +195,80 @@ defmodule Ash.Query.Operator.OperatorOverloadsTest do
     end
   end
 
+  describe "what is worked out from the known types" do
+    setup do
+      original = Application.get_env(:ash, :known_types, [])
+      on_exit(fn -> Application.put_env(:ash, :known_types, original) end)
+    end
+
+    test "is worked out once, however many operators ask" do
+      defmodule Counted do
+        use Ash.Type.NewType, subtype_of: :integer
+
+        @impl true
+        def operator_overloads do
+          send(self(), :asked)
+          %{:> => %{[__MODULE__, __MODULE__] => Ash.Type.Boolean}}
+        end
+      end
+
+      Application.put_env(:ash, :known_types, [Counted])
+
+      ask = fn ->
+        op = %Operator.GreaterThan{left: 1, right: 2}
+        assert Operator.operator_expression(op) == :unknown
+        assert %{[Counted, Counted] => Ash.Type.Boolean} = Operator.operator_overloads(:>)
+        Ash.Expr.determine_types(Operator.GreaterThan, [1, 2])
+      end
+
+      ask.()
+      assert_received :asked
+      drain_asked()
+
+      ask.()
+      refute_received :asked
+    end
+
+    test "follows a known type being recompiled" do
+      defmodule Changed do
+        use Ash.Type.NewType, subtype_of: :integer
+
+        @impl true
+        def operator_overloads, do: %{:> => %{[__MODULE__, __MODULE__] => Ash.Type.Boolean}}
+      end
+
+      ref = %Ash.Query.Ref{attribute: %{type: Changed, constraints: []}, relationship_path: []}
+      op = %Operator.GreaterThan{left: ref, right: ref}
+
+      Application.put_env(:ash, :known_types, [Changed])
+      assert Operator.operator_expression(op) == :unknown
+
+      assert {_, {Ash.Type.Boolean, _}} =
+               Ash.Expr.determine_types(Operator.GreaterThan, [ref, ref])
+
+      defmodule Changed do
+        use Ash.Type.NewType, subtype_of: :integer
+
+        @impl true
+        def operator_overloads, do: %{:> => %{[__MODULE__, __MODULE__] => __MODULE__}}
+
+        @impl true
+        def operator_expression(%Operator.GreaterThan{}), do: {:ok, Changed.Expression}
+      end
+
+      assert Operator.operator_expression(op) == {:ok, Changed.Expression}
+      assert {_, {Changed, _}} = Ash.Expr.determine_types(Operator.GreaterThan, [ref, ref])
+    end
+
+    defp drain_asked do
+      receive do
+        :asked -> drain_asked()
+      after
+        0 -> :ok
+      end
+    end
+  end
+
   describe "operator_overloads/1" do
     test "does not crash when the same type appears once in known_types" do
       original = Application.get_env(:ash, :known_types, [])

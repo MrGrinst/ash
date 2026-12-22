@@ -1367,6 +1367,12 @@ defmodule Ash.Expr do
   defp overload_signatures(nil), do: []
 
   defp overload_signatures(name) do
+    Ash.Query.Operator.memoize_for_known_types({:signatures, name}, fn ->
+      resolve_overload_signatures(name)
+    end)
+  end
+
+  defp resolve_overload_signatures(name) do
     for {declarer, signatures} <- Ash.Query.Operator.operator_overloads_by_type(name),
         {match_types, value} <- signatures,
         match_types != :any do

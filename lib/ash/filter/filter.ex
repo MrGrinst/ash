@@ -4421,7 +4421,8 @@ defmodule Ash.Filter do
           {:ok,
            %Ref{
              relationship_path: call.relationship_path,
-             attribute: agg
+             attribute: agg,
+             resource: resource
            }}
         end
       else

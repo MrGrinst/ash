@@ -4073,16 +4073,7 @@ defmodule Ash.Query do
 
       case new_filter do
         {:ok, filter} ->
-          case Ash.Filter.hydrate_refs(
-                 filter,
-                 %{
-                   resource: query.resource,
-                   public?: false,
-                   first_combination: Enum.at(query.combination_of, 0)
-                 }
-                 |> with_parent_stack(opts)
-                 |> with_conflicting_upsert_values(opts)
-               ) do
+          case hydrate_added_filter(filter, query, opts, is_nil(query.filter)) do
             {:ok, result} ->
               %{query | filter: result}
 
@@ -4130,15 +4121,11 @@ defmodule Ash.Query do
 
       case filter do
         {:ok, filter} ->
-          case Ash.Filter.hydrate_refs(
+          case hydrate_added_filter(
                  filter,
-                 %{
-                   resource: query.resource,
-                   public?: false,
-                   first_combination: Enum.at(query.combination_of, 0)
-                 }
-                 |> with_parent_stack(opts)
-                 |> with_conflicting_upsert_values(opts)
+                 query,
+                 opts,
+                 is_nil(query.filter) or context == %{}
                ) do
             {:ok, result} ->
               %{query | filter: result}
@@ -4153,6 +4140,21 @@ defmodule Ash.Query do
     else
       add_error(query, :filter, "Data layer does not support filtering")
     end
+  end
+
+  # `Ash.Filter.parse/3` hydrates what it parses. What it leaves are references to the
+  # query's combinations, and whatever in the filter already on the query refers to a
+  # parent (or the conflicting upsert values) that `opts` is the first to give.
+  defp hydrate_added_filter(filter, %{combination_of: []}, _opts, true), do: {:ok, filter}
+
+  defp hydrate_added_filter(filter, query, opts, _hydrated?) do
+    Ash.Filter.hydrate_refs(
+      filter,
+      query
+      |> combination_hydration_context()
+      |> with_parent_stack(opts)
+      |> with_conflicting_upsert_values(opts)
+    )
   end
 
   defp with_parent_stack(context, opts) do

@@ -570,6 +570,61 @@ defmodule Ash.Test.QueryTest do
              |> Ash.Query.filter(list: list)
              |> Ash.read_one!()
     end
+
+    test "each filter is hydrated once, whatever is already on the query" do
+      hydrated =
+        hydrated_during(fn ->
+          User
+          |> Ash.Query.filter(name == "fred")
+          |> Ash.Query.filter(email == "fred@example.com")
+          |> Ash.Query.filter(best_friend.name == "george")
+        end)
+
+      assert Enum.count(hydrated, &is_struct(&1, Ash.Query.Operator.Eq)) == 3
+    end
+
+    test "an inline aggregate knows which resource it is on" do
+      %{filter: filter} = Ash.Query.filter(User, count(best_friend) > 0)
+
+      assert [%Ash.Query.Ref{attribute: %Ash.Query.Aggregate{}, resource: User}] =
+               Ash.Filter.list_refs(filter)
+    end
+
+    test "a filter that refers to a parent is hydrated once the parent is known" do
+      query =
+        User
+        |> Ash.Query.do_filter(expr(name == parent(name)))
+        |> Ash.Query.do_filter(expr(email == "fred@example.com"), parent_stack: [User])
+
+      assert %Ash.Query.Parent{expr: %Ash.Query.Ref{attribute: %Ash.Resource.Attribute{}}} =
+               Ash.Filter.find(query.filter, &is_struct(&1, Ash.Query.Parent))
+    end
+  end
+
+  # A process can't trace itself, so another one collects the calls.
+  defp hydrated_during(fun) do
+    test = self()
+    tracer = spawn_link(fn -> collect_hydrated([]) end)
+    :erlang.trace(test, true, [:call, {:tracer, tracer}])
+    :erlang.trace_pattern({Ash.Filter, :do_hydrate_refs, 2}, true, [:local])
+    fun.()
+    :erlang.trace(test, false, [:call])
+
+    delivered = :erlang.trace_delivered(test)
+    assert_receive {:trace_delivered, ^test, ^delivered}
+    send(tracer, {:collected, test})
+    assert_receive {:hydrated, hydrated}
+    hydrated
+  end
+
+  defp collect_hydrated(hydrated) do
+    receive do
+      {:trace, _, :call, {Ash.Filter, :do_hydrate_refs, [expr, _context]}} ->
+        collect_hydrated([expr | hydrated])
+
+      {:collected, from} ->
+        send(from, {:hydrated, hydrated})
+    end
   end
 
   describe "action validation" do
